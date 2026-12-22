@@ -9,10 +9,12 @@
     } from './search.js';
     import { citationMeta, downloadText, recordsToBibTeX, recordsToRIS } from './citation.js';
     import { buildRelatedIndex, relatedRecords } from './related.js';
+    import { PAGE_SIZES, queryToState, stateToQuery } from './browse_state.js';
+    import { sortByFiling, UNATTRIBUTED } from './filing.js';
     import { onMount } from "svelte";
     import { pb } from "./pb.js";
-    import { tags, data, contributors, localDataLoaded, params} from './shared.svelte.js';
-    import { path, resolve, match, params as elegua_params} from 'elegua';
+    import { tags, data, contributors, lastBrowseUrl, localDataLoaded, params} from './shared.svelte.js';
+    import { path, url } from 'elegua';
 
     let result = '';
 
@@ -30,7 +32,8 @@
     let showDeletedOnly = false;
     let dateStart = false;
     let dateEnd = false;
-    let dateBoundsReady = false;
+    let knownBounds = false; // the year range dateStart/dateEnd were last set against
+    let routeDates = {}; // years from the URL, held until the data gives us bounds
     let indexSearch = '';
     let indexSort = 'alpha';
     let indexPreview = false;
@@ -161,7 +164,10 @@
         'Publication date (new-old)': sortByDateReversed
     }
 
-    let pageSizes = [10, 25, 50, 100, -1]
+    // Names used in the URL (see browse_state.js)
+    let sortNames = {author: sortByAuthor, oldest: sortByDate, newest: sortByDateReversed};
+
+    const ALL_RECORDS = 1e6; // a page size bigger than the bibliography
 
     
 
@@ -172,14 +178,41 @@
             .filter(d => filterByOptions(d, currentTag, currentContributor, fullText))
             .sort(sortByDate)
             .sort(currentSort);
-        currentPage = 1;
         //if(navigator && navigator.clipboard) navigator.clipboard.writeText(JSON.stringify(data, null, 2));
     }
 
-    function filterByName(dbn, fd, nf){
+    let pageKey = '';
+    let routePage = 0; // page from the URL, applied once its filters have been
+
+    function filterByName(dbn, fd, nf, ps){
         //console.log('filtering by name', filteredData);
         dataByName = filteredData.filter(d => nameStartsWith(d, nameFilter));
-        currentPage = 1;
+        // Back to page 1 when the view changes, but not when the data merely syncs.
+        let key = stateToQuery(browseState());
+        if(key != pageKey){
+            pageKey = key;
+            currentPage = routePage || 1;
+            routePage = 0;
+        }
+        if($localDataLoaded) currentPage = Math.min(currentPage, Math.max(1, Math.ceil(dataByName.length / pageSize)));
+    }
+
+    // Everything the URL records except the page number.
+    function browseState(){
+        let from = Math.min(parseInt(dateStart), parseInt(dateEnd));
+        let to = Math.max(parseInt(dateStart), parseInt(dateEnd));
+        return {
+            search: fullText,
+            searchType: currentSearch,
+            exact: exactPhrase,
+            tag: currentTag,
+            contributor: currentContributor,
+            from: knownBounds ? from != knownBounds.min && from : routeDates.from,
+            to: knownBounds ? to != knownBounds.max && to : routeDates.to,
+            initial: nameFilter,
+            sort: Object.keys(sortNames).find(k => sortNames[k] == currentSort),
+            perPage: pageSize == ALL_RECORDS ? 'all' : pageSize
+        };
     }
 
     $: filterData(filteredData, $data, currentTag, currentContributor, fullText, currentSort, currentSearch, dateStart, dateEnd, exactPhrase, showDeletedOnly, dateFilterActive)
@@ -187,7 +220,7 @@
     let currentPage = 1;
     let pageSize = 50;
     let dataByName = [];
-    $: filterByName(dataByName, filteredData, nameFilter)
+    $: filterByName(dataByName, filteredData, nameFilter, pageSize)
     $: paginatedData = paginate({ items: dataByName, pageSize, currentPage })
     $: pageStart = dataByName.length ? ((currentPage - 1) * pageSize) + 1 : 0;
     $: pageEnd = Math.min(currentPage * pageSize, dataByName.length);
@@ -199,11 +232,18 @@
     $: yearRangeMin = Math.min(parseInt(dateStart), parseInt(dateEnd));
     $: yearRangeMax = Math.max(parseInt(dateStart), parseInt(dateEnd));
     $: yearRangeStyle = `--start:${sliderPercent(yearRangeMin)}%; --end:${sliderPercent(yearRangeMax)}%;`;
-    $: if(!dateBoundsReady && dateBounds.min && dateBounds.max){
-        dateStart = dateBounds.min;
-        dateEnd = dateBounds.max;
-        dateBoundsReady = true;
+    $: [dateStart, dateEnd] = datesForBounds(dateBounds);
+
+    // Seeds the range, then keeps an untouched end at the edge if a sync widens it.
+    function datesForBounds(bounds){
+        if(!bounds.min || !bounds.max) return [dateStart, dateEnd];
+        let dates = knownBounds
+            ? [dateStart == knownBounds.min ? bounds.min : dateStart, dateEnd == knownBounds.max ? bounds.max : dateEnd]
+            : [routeDates.from || bounds.min, routeDates.to || bounds.max];
+        knownBounds = bounds;
+        return dates;
     }
+
     function recordIdFromPath(routePath){
         let match = routePath.match(/^\/record\/([^/?#]+)/);
         return match ? decodeURIComponent(match[1]) : '';
@@ -326,7 +366,7 @@
         if((mode == 'works' || mode == 'sources') && sort == 'records'){
             return items.sort((a,b) => b.count - a.count || a.label.localeCompare(b.label));
         }
-        return items.sort((a,b) => a.label.localeCompare(b.label));
+        return items.sort((a,b) => a.label.localeCompare(b.label)); // works and sources: see getGroupedIndexItems
     }
 
     function getIndexItems(mode, records, filter, sort){
@@ -361,7 +401,7 @@
         if(mode != 'works' && mode != 'sources') return [];
         let groups = new Map();
         for(let item of items){
-            let creator = item.creator || 'Unattributed or General';
+            let creator = item.creator || UNATTRIBUTED;
             if(!groups.has(creator)) groups.set(creator, []);
             groups.get(creator).push(item);
         }
@@ -374,7 +414,7 @@
                     : works.sort((a,b) => a.title.localeCompare(b.title))
             }));
         if(sort == 'records') return grouped.sort((a,b) => b.count - a.count || a.creator.localeCompare(b.creator));
-        return grouped.sort((a,b) => a.creator.localeCompare(b.creator));
+        return sortByFiling(grouped, group => group.creator);
     }
 
     function recordMatchesIndexItem(record, mode, label){
@@ -491,10 +531,7 @@
     }
 
     async function exportSearch(){
-        let p = new URLSearchParams();
-        p.set('searchType', currentSearch);
-        //p.set('search', fullText);
-        let toCopy = `${window.location.origin}/search/${encodeURIComponent(fullText)}?${p.toString()}`;
+        let toCopy = `${window.location.origin}/browse?${stateToQuery(browseState())}`;
         await navigator.clipboard.writeText(toCopy);
         copiedToClipboard = `search ${fullText}`;
     }
@@ -502,45 +539,76 @@
     let advancedRulesHidden = false;
     let lastRouteKey = '';
 
+    function isBrowsePath(pathname){
+        return pathname == '/browse' || pathname.startsWith('/search/');
+    }
+
+    // Reads window.location, not $path: saveToUrl rewrites the URL without telling elegua.
     function applyRouteParams(){
-        let routeKey = `${$path}${window.location.search}`;
+        let { pathname, search } = window.location;
+        let routeKey = `${pathname}${search}`;
         if(routeKey == lastRouteKey) return;
         lastRouteKey = routeKey;
-        let routeRecord = recordIdFromPath($path);
+        let routeRecord = recordIdFromPath(pathname);
         if(routeRecord){
             specificRecord = routeRecord;
+            openRecords[routeRecord] = true; // still open on returning to the list
             currentSearch = 'advanced';
             fullText = `record:${specificRecord}`;
             tempFT = fullText;
             //specificRecord = p.get('record');
             advancedRulesHidden = true;
         }
-        if(resolve($path, /search\/([^?]+)/)){
-            fullText = decodeURIComponent($match[1]);
-            tempFT = fullText;
-            advancedRulesHidden = true;
+        if(!isBrowsePath(pathname)) return;
+
+        let state = queryToState(search);
+        // Older shared links: /search/<text>?searchType=<type>
+        if(pathname.startsWith('/search/')) state.search = decodeURIComponent(pathname.slice('/search/'.length));
+        clearTimeout(searchTimer);
+        if(state.search) advancedRulesHidden = true;
+        fullText = state.search;
+        tempFT = state.search;
+        currentSearch = state.searchType;
+        exactPhrase = state.exact;
+        currentTag = state.tag;
+        currentContributor = state.contributor;
+        nameFilter = state.initial;
+        currentSort = sortNames[state.sort];
+        pageSize = state.perPage == 'all' ? ALL_RECORDS : state.perPage;
+        searchError = false;
+        if(knownBounds){
+            dateStart = state.from || knownBounds.min;
+            dateEnd = state.to || knownBounds.max;
+        }else{
+            routeDates = {from: state.from, to: state.to};
         }
-        let up =  new URLSearchParams(window.location.search);
-        if($path == '/browse'){
-            currentTag = false;
-            currentContributor = false;
-            currentSearch = 'simple';
-            tempFT = '';
-            fullText = '';
-        }
-        if(up.has('tag')) currentTag = up.get('tag');
-        if(up.has('contributor')) currentContributor = up.get('contributor');
-        if(up.has('search')){
-            fullText = up.get('search');
-            tempFT = fullText;
-        }
-        if(up.has('searchType')){
-            currentSearch = up.get('searchType')
-        }
+        if(stateToQuery(browseState()) == pageKey) currentPage = state.page;
+        else routePage = state.page;
+    }
+
+    // Keeps the current view in the address bar, so Back, reload, bookmarks and
+    // copied links all return to it. Replaces the history entry rather than adding
+    // one, or every filter change would need its own press of Back.
+    let urlTimer;
+    function saveToUrl(){
+        clearTimeout(urlTimer);
+        urlTimer = setTimeout(() => {
+            let { pathname, search } = window.location;
+            // Not on Browse, or the URL has moved on and hasn't been applied yet.
+            if(!isBrowsePath(pathname) || `${pathname}${search}` != lastRouteKey) return;
+            let query = stateToQuery({...browseState(), page: routePage || currentPage});
+            let next = query ? `/browse?${query}` : '/browse';
+            $lastBrowseUrl = next;
+            if(next == lastRouteKey) return;
+            history.replaceState(history.state, '', next);
+            lastRouteKey = `${window.location.pathname}${window.location.search}`;
+        }, 120);
     }
 
     onMount(applyRouteParams);
-    $: if($path) applyRouteParams();
+    $: applyRouteParams($path, $url);
+    $: saveToUrl($path, $url, fullText, currentSearch, exactPhrase, currentTag, currentContributor, nameFilter,
+        dateStart, dateEnd, currentSort, pageSize, currentPage);
 
     function clearFilter(key){
         if(key == 'tag') currentTag = false;
@@ -552,18 +620,30 @@
     }
 
     // Everything narrowing the list, so it stays visible when the panel is closed.
-    // Keep this free of assignments and below applyRouteParams: both affect the
-    // order $: statements run in, and running too early leaves it out of date.
-    $: activeFilters = [
-        currentTag && {key: 'tag', label: `Tag: ${currentTag}`},
-        currentContributor && {key: 'contributor', label: `Contributor: ${currentContributor}`},
-        dateFilterActive && {key: 'dates', label: `Published ${yearRangeMin}–${yearRangeMax}`},
-        nameFilter && {key: 'initial', label: `Author: ${nameFilter.toUpperCase()}`},
-        fullText && {key: 'search', label: `Search: ${fullText}`},
-        $path == '/admin' && showDeletedOnly && {key: 'deleted', label: 'Only deleted'}
-    ].filter(Boolean);
+    // Reads browseState() rather than other $: values, which can still be out of
+    // date here just after a navigation. Keep it below applyRouteParams.
+    function listActiveFilters(){
+        let {search, tag, contributor, from, to, initial} = browseState();
+        return [
+            tag && {key: 'tag', label: `Tag: ${tag}`},
+            contributor && {key: 'contributor', label: `Contributor: ${contributor}`},
+            (from || to) && {key: 'dates', label: `Published ${from || knownBounds.min || ''}–${to || knownBounds.max || ''}`},
+            initial && {key: 'initial', label: `Author: ${initial.toUpperCase()}`},
+            search && {key: 'search', label: `Search: ${search}`},
+            $path == '/admin' && showDeletedOnly && {key: 'deleted', label: 'Only deleted'}
+        ].filter(Boolean);
+    }
+    $: activeFilters = listActiveFilters($path, fullText, currentTag, currentContributor, nameFilter, dateStart, dateEnd, showDeletedOnly);
 
     let specificRecord = '';
+
+    // Which records are expanded. Left to the browser, re-rendering the list (the
+    // background sync does it seconds after loading) would close what's being read.
+    let openRecords = {};
+    function noteToggle(d, open){
+        if($params.printing || !!openRecords[d.record] == open) return; // printing opens everything
+        openRecords[d.record] = open;
+    }
 
     function j(arr){
         if(!arr) return null;
@@ -708,7 +788,7 @@
     <main class="record_detail">
         {#if detailRecord}
             <div class="detail_actions noprint">
-                <a href="/browse">‹ Browse</a>
+                <a href={$lastBrowseUrl}>‹ {$lastBrowseUrl == '/browse' ? 'Browse' : 'Back to results'}</a>
                 <span class="detail_buttons">
                     <button type="button" on:click={() => exportRecord(detailRecord, 'ris')} title="For Zotero, EndNote, Mendeley">Export RIS</button>
                     <button type="button" on:click={() => exportRecord(detailRecord, 'bibtex')} title="For LaTeX and BibTeX tools">Export BibTeX</button>
@@ -864,12 +944,8 @@
             <label class="input_block compact">
                 <span>Per page</span>
                 <select bind:value={pageSize}>
-                    {#each pageSizes as s}
-                        {#if s == -1}
-                            <option value={$data.length}>all</option>
-                        {:else}
-                            <option value={s}>{s}</option>
-                        {/if}
+                    {#each PAGE_SIZES as s}
+                        <option value={s == 'all' ? ALL_RECORDS : s}>{s}</option>
                     {/each}
                 </select>
             </label>
@@ -953,7 +1029,7 @@
 	<svelte:boundary>
     {#if dataByName.length}
     {#each paginatedData as d}
-		        <details class="bib" open={specificRecord == d.record || $params.printing}><summary>
+		        <details class="bib" open={!!openRecords[d.record] || $params.printing} on:toggle={e => noteToggle(d, e.currentTarget.open)}><summary>
 		            <span class="citation_text" bind:this={sourceElements[d.record]}>{#if d.author}<span class="author">{@html highlightMatch(d.author, 'author')}{#if !d.author.endsWith('.')}.{/if} </span>{/if}
 		                {@html highlightMatch(d.citation, 'citation')}
 		            </span>

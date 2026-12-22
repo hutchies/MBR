@@ -26,6 +26,8 @@ Other branches and pull requests run the tests and build via `test.yml`.
 | `src/lib/AdminView.svelte` | Editor login, record editing and the suggestions queue (`/admin`) |
 | `src/Suggest.svelte` | Public "suggest an item" form (`/suggest`) |
 | `src/lib/search.js` | Search matching, date extraction and works/sources index helpers |
+| `src/lib/browse_state.js` | Browse page search, filters and page number to/from the URL |
+| `src/lib/filing.js` | Surname filing for the Works/Sources index; its list of groups filed as written is maintained by hand |
 | `src/lib/citation.js` | Citation parsing and RIS / BibTeX / Highwire meta export |
 | `src/lib/related.js` | "Related records" by shared works, sources and composers |
 | `src/lib/data.json` | Bundled snapshot of the bibliography |
