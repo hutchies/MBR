@@ -10,7 +10,7 @@
     import { citationMeta, downloadText, recordsToBibTeX, recordsToRIS } from './citation.js';
     import { buildRelatedIndex, relatedRecords } from './related.js';
     import { PAGE_SIZES, queryToState, stateToQuery } from './browse_state.js';
-    import { sortByFiling, UNATTRIBUTED } from './filing.js';
+    import { filingHeading, sortByFiling, UNATTRIBUTED } from './filing.js';
     import { onMount } from "svelte";
     import { pb } from "./pb.js";
     import { tags, data, contributors, lastBrowseUrl, localDataLoaded, params} from './shared.svelte.js';
@@ -393,7 +393,8 @@
                 if(mode == 'works' || mode == 'sources') item = {...item, ...splitCreatorTitle(label)};
                 return item;
             })
-            .filter(item => !q || baseForm(item.label).includes(q));
+            .filter(item => !q || baseForm(item.label).includes(q)
+                || (item.creator && baseForm(filingHeading(item.creator)).includes(q))); // "adams, john" as listed
         return sortIndexItems(items, mode, sort);
     }
 
@@ -408,6 +409,7 @@
         let grouped = [...groups.entries()]
             .map(([creator, works]) => ({
                 creator,
+                heading: filingHeading(creator),
                 count: works.reduce((total, work) => total + work.count, 0),
                 works: sort == 'records'
                     ? works.sort((a,b) => b.count - a.count || a.title.localeCompare(b.title))
@@ -471,15 +473,6 @@
         return i.sort((a,b) => a.localeCompare(b));
     }
 
-    function getLastName(t){
-        if(!t) return '';
-        return t.split(' ').slice(-1)[0];
-    }
-
-    function sortByLastName(a,b){
-        return getLastName(a).localeCompare(getLastName(b));
-    }
-    
     let nameFilter = false;
 
     let copiedToClipboard = false;
@@ -701,7 +694,7 @@
                 {#each groupedIndexItems as group}
                     <details class="creator_group" open={!!indexSearch}>
                         <summary>
-                            <span class="creator_name">{group.creator}</span>
+                            <span class="creator_name">{group.heading}</span>
                             <span>{group.works.length} {group.works.length == 1 ? 'piece' : 'pieces'} · {group.count} {group.count == 1 ? 'record' : 'records'}</span>
                         </summary>
                         <div class="creator_works">
@@ -928,8 +921,8 @@
                 <span>Contributor</span>
                 <select bind:value={currentContributor}>
                         <option value={false}>All contributors</option>
-                    {#each $contributors.sort(sortByLastName) as c}
-                        <option value={c}>{c}</option>
+                    {#each sortByFiling($contributors) as c}
+                        <option value={c}>{filingHeading(c)}</option>
                     {/each}
                 </select>
             </label>
