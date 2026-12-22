@@ -1,6 +1,6 @@
 <script>
     // @ts-nocheck
-    import { onMount } from 'svelte';
+    import { onMount, tick } from 'svelte';
     import BibDisplay from './lib/BibDisplay.svelte';
     import { pb } from './lib/pb.js';
     import AdminView from './lib/AdminView.svelte';
@@ -70,6 +70,16 @@
     let pageStartTime = performance.now();
     $: bibliographyRoute = $path == '/admin' || $path == '/browse' || ['/tags', '/contributors', '/works', '/sources'].includes($path) || resolve($path, /(record|search)\/(.+)/);
 
+    // On phones the nav is a scrolling strip: keep the current page's tab in view.
+    let nav;
+    async function revealCurrentTab(){
+        await tick();
+        let tab = nav?.querySelector('.selected');
+        // scrollTo, not `nav.scrollLeft =`: assigning to nav re-triggers the $: below, forever.
+        if(tab) nav.scrollTo({left: tab.offsetLeft - nav.offsetLeft - (nav.clientWidth - tab.offsetWidth) / 2});
+    }
+    $: if($path && nav) revealCurrentTab();
+
     onMount(() => {
         let p = new URLSearchParams(window.location.search);
         if(p.has('verbose')) verbose = true;
@@ -89,7 +99,7 @@
     <div id="header" class:compact_browse={bibliographyRoute} class="noprint">
             <div class="masthead">
                 <div class="eyebrow">Annotated bibliography</div>
-                <h1>Musical Borrowing and Reworking</h1>
+                <h1><a href="/">Musical Borrowing and Reworking</a></h1>
                 {#if bibliographyRoute}
                     <div class="sync_status" aria-live="polite">
                         {#if loaded}
@@ -102,7 +112,7 @@
                 <p>Scholarship on quotation, paraphrase, modeling, allusion, sampling, and related musical reworkings.</p>
             </div>
         <div class="top">
-            <nav class="nav" aria-label="Primary navigation">
+            <nav class="nav" aria-label="Primary navigation" bind:this={nav}>
                 <a href="/" class:selected={$path == '/'}>Home</a>
                 <a href="/browse" class:selected={$path == '/browse' || resolve($path, /(record|search)\/(.+)/)}>Browse</a>
                 <a href="/tags" class:selected={$path == '/tags'}>Tags</a>
@@ -203,8 +213,13 @@
     }
 
     :global(body:has(.admin_shell) .filters) {
-        background: rgba(255, 250, 241, 0.86);
         border-bottom-color: #c69588;
+    }
+
+    /* Clear the sticky admin banner. */
+    :global(body:has(.admin_shell) .search_bar) {
+        top: 1.5rem;
+        background: rgba(251, 243, 236, 0.95);
     }
 
     :global(body:has(.admin_shell) details.bib) {
@@ -238,7 +253,7 @@
 
     #header.compact_browse {
         display: flex;
-        align-items: baseline;
+        align-items: center;
         justify-content: space-between;
         gap: 1rem;
         padding: 0.7rem 0 0.55rem;
@@ -252,8 +267,17 @@
     }
 
     .compact_browse .masthead {
+        display: flex;
+        flex: 0 0 auto;
+        align-items: baseline;
+        gap: 0.6rem;
         margin: 0;
         text-align: left;
+    }
+
+    .masthead h1 a {
+        color: inherit;
+        text-decoration: none;
     }
 
     .eyebrow {
@@ -263,9 +287,6 @@
         font-weight: 700;
         letter-spacing: 0.14em;
         text-transform: uppercase;
-        max-height: 1.2rem;
-        overflow: hidden;
-        transition: opacity 180ms ease, max-height 220ms ease;
     }
 
     .masthead h1 {
@@ -284,17 +305,11 @@
         max-width: 700px;
         color: #63594c;
         font-size: 1.02rem;
-        max-height: 4rem;
-        overflow: hidden;
-        transition: opacity 180ms ease, transform 220ms ease, max-height 220ms ease, margin 220ms ease;
     }
 
     .compact_browse .eyebrow,
     .compact_browse .masthead p {
-        max-height: 0;
-        margin: 0;
-        opacity: 0;
-        transform: translateY(-0.2rem);
+        display: none;
     }
 
     .top {
@@ -320,7 +335,8 @@
     }
 
     .compact_browse .nav {
-        font-size: 0.84rem;
+        gap: 0.1rem;
+        font-size: 0.82rem;
     }
 
     .nav > a {
@@ -332,7 +348,7 @@
     }
 
     .compact_browse .nav > a {
-        padding: 0.24rem 0.55rem;
+        padding: 0.28rem 0.5rem;
     }
 
     .nav > a:hover {
@@ -357,18 +373,12 @@
 
     .sync_status {
         display: inline-flex;
-        margin-top: 0.15rem;
         color: #74675b;
         font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
         font-size: 0.68rem;
         font-weight: 700;
         letter-spacing: 0.04em;
         text-transform: uppercase;
-    }
-
-    .compact_browse .sync_status {
-        margin-left: 0.45rem;
-        vertical-align: middle;
     }
 
     .attrib_text {
@@ -397,7 +407,7 @@
     }
 
     /* Tablet: 7 nav items plus the masthead don't fit on one line. */
-    @media (max-width: 1024px) and (min-width: 701px) {
+    @media (max-width: 1100px) and (min-width: 701px) {
         #header.compact_browse {
             flex-wrap: wrap;
             justify-content: center;
@@ -451,6 +461,9 @@
             overflow-x: auto;
             scrollbar-width: none;
             -webkit-overflow-scrolling: touch;
+            /* Faded edge hints that there is more to scroll to. */
+            padding-right: 2rem;
+            mask-image: linear-gradient(90deg, #000 calc(100% - 2rem), transparent);
         }
 
         .nav::-webkit-scrollbar {
