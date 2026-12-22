@@ -127,7 +127,7 @@
 
         for(let m of t.matchAll(re)){
             newString += text.slice(start, m.index);
-            newString += `<span style="background-color: yellow;">${text.slice(m.index, m.index + m[0].length)}</span>`;
+            newString += `<mark>${text.slice(m.index, m.index + m[0].length)}</mark>`;
             start = m.index + m[0].length;
         }
         newString += text.slice(start); // To end
@@ -276,8 +276,7 @@
         nameFilter = false;
         searchError = false;
         showDeletedOnly = false;
-        dateStart = dateBounds.min;
-        dateEnd = dateBounds.max;
+        resetDates();
     }
 
     function clearSearch(){
@@ -396,6 +395,23 @@
         indexPreview = {mode: indexMode, item, records};
     }
 
+    function resetDates(){
+        dateStart = dateBounds.min;
+        dateEnd = dateBounds.max;
+    }
+
+    let previewOpener;
+
+    function closePreview(){
+        indexPreview = false;
+        previewOpener?.focus();
+    }
+
+    function focusOnMount(node){
+        previewOpener = document.activeElement;
+        node.focus();
+    }
+
     function indexTitle(mode){
         if(mode == 'tags') return 'Browse by Tag';
         if(mode == 'contributors') return 'Browse by Contributor';
@@ -435,7 +451,7 @@
     }
 
     async function exportCitation(d){
-        let rich = sourceElements[d.record]?.innerHTML;
+        let rich = sourceElements[d.record]?.innerHTML.replace(/<\/?mark>/g, ''); // drop search highlighting
         if(!rich) return;
         let plain = sourceElements[d.record]?.innerText || sourceElements[d.record]?.textContent;
         if(typeof ClipboardItem !== 'undefined' && ClipboardItem.supports?.('text/html')){
@@ -526,6 +542,27 @@
     onMount(applyRouteParams);
     $: if($path) applyRouteParams();
 
+    function clearFilter(key){
+        if(key == 'tag') currentTag = false;
+        if(key == 'contributor') currentContributor = false;
+        if(key == 'dates') resetDates();
+        if(key == 'initial') nameFilter = false;
+        if(key == 'search') clearSearch();
+        if(key == 'deleted') showDeletedOnly = false;
+    }
+
+    // Everything narrowing the list, so it stays visible when the panel is closed.
+    // Keep this free of assignments and below applyRouteParams: both affect the
+    // order $: statements run in, and running too early leaves it out of date.
+    $: activeFilters = [
+        currentTag && {key: 'tag', label: `Tag: ${currentTag}`},
+        currentContributor && {key: 'contributor', label: `Contributor: ${currentContributor}`},
+        dateFilterActive && {key: 'dates', label: `Published ${yearRangeMin}–${yearRangeMax}`},
+        nameFilter && {key: 'initial', label: `Author: ${nameFilter.toUpperCase()}`},
+        fullText && {key: 'search', label: `Search: ${fullText}`},
+        $path == '/admin' && showDeletedOnly && {key: 'deleted', label: 'Only deleted'}
+    ].filter(Boolean);
+
     let specificRecord = '';
 
     function j(arr){
@@ -548,6 +585,8 @@
         <meta name={m.name} content={m.content} />
     {/each}
 </svelte:head>
+
+<svelte:window on:keydown={e => {if(e.key == 'Escape' && indexPreview) closePreview()}} />
 
 {#if indexMode}
     <main class="index_page">
@@ -573,7 +612,7 @@
                 {/if}
                 <label class="index_search">
                     <span>Filter this index</span>
-                    <input bind:value={indexSearch} />
+                    <input type="search" bind:value={indexSearch} />
                 </label>
             </div>
         </div>
@@ -582,7 +621,7 @@
                 {#each groupedIndexItems as group}
                     <details class="creator_group" open={!!indexSearch}>
                         <summary>
-                            <span>{group.creator}</span>
+                            <span class="creator_name">{group.creator}</span>
                             <span>{group.works.length} {group.works.length == 1 ? 'piece' : 'pieces'} · {group.count} {group.count == 1 ? 'record' : 'records'}</span>
                         </summary>
                         <div class="creator_works">
@@ -591,7 +630,7 @@
                                     <a class="index_link" href={browseUrl(indexMode, item.label)}>
                                         <span>{item.title}</span>
                                     </a>
-                                    <button class="index_preview_button" type="button" on:click={() => openIndexPreview(item)}>
+                                    <button class="index_preview_button" type="button" aria-label={`View ${item.count} ${item.count == 1 ? "record" : "records"} for ${item.label}`} on:click={() => openIndexPreview(item)}>
                                         <span class="preview_icon">{@html adminIcons.view}</span>
                                         <span>{item.count}</span>
                                         <span class="preview_hint">View records</span>
@@ -609,7 +648,7 @@
                         <a class="index_link" href={browseUrl(indexMode, item.label)}>
                             <span>{item.label}</span>
                         </a>
-                        <button class="index_preview_button" type="button" on:click={() => openIndexPreview(item)}>
+                        <button class="index_preview_button" type="button" aria-label={`View ${item.count} ${item.count == 1 ? "record" : "records"} for ${item.label}`} on:click={() => openIndexPreview(item)}>
                             <span class="preview_icon">{@html adminIcons.view}</span>
                             <span>{item.count}</span>
                             <span class="preview_hint">View records</span>
@@ -625,14 +664,14 @@
             </div>
         {/if}
         {#if indexPreview}
-            <div class="preview_scrim" role="presentation">
+            <div class="preview_scrim" role="presentation" on:click|self={closePreview}>
                 <div class="record_preview" role="dialog" aria-modal="true" aria-labelledby="preview_title">
                     <div class="preview_header">
                         <div>
                             <h2 id="preview_title">{indexPreview.item.label}</h2>
                             <p>{indexPreview.records.length} {indexPreview.records.length == 1 ? 'record' : 'records'}</p>
                         </div>
-                        <button type="button" class="preview_close" aria-label="Close preview" on:click={() => indexPreview = false}>
+                        <button type="button" class="preview_close" aria-label="Close preview" use:focusOnMount on:click={closePreview}>
                             {@html adminIcons.close}
                         </button>
                     </div>
@@ -669,7 +708,7 @@
     <main class="record_detail">
         {#if detailRecord}
             <div class="detail_actions noprint">
-                <a href="/browse">Back to Browse</a>
+                <a href="/browse">‹ Browse</a>
                 <span class="detail_buttons">
                     <button type="button" on:click={() => exportRecord(detailRecord, 'ris')} title="For Zotero, EndNote, Mendeley">Export RIS</button>
                     <button type="button" on:click={() => exportRecord(detailRecord, 'bibtex')} title="For LaTeX and BibTeX tools">Export BibTeX</button>
@@ -682,7 +721,11 @@
                     {#if detailRecord[a]}
                         <section class="record_section">
                             <div class="chip {a} chip_details">{upperInitial(a)}</div>
-                            {#if Array.isArray(detailRecord[a])}
+                            {#if a == 'contributors' && Array.isArray(detailRecord[a])}
+                                <div>
+                                    {#each detailRecord[a] as c, i}{#if i}; {/if}<a href={browseUrl('contributors', c)}>{c}</a>{/each}
+                                </div>
+                            {:else if Array.isArray(detailRecord[a])}
                                 <div>{@html detailRecord[a].join('; ')}</div>
                             {:else}
                                 <div>{@html detailRecord[a]}</div>
@@ -690,6 +733,14 @@
                         </section>
                     {/if}
                 {/each}
+                {#if detailRecord.tags?.length}
+                    <section class="record_section">
+                        <div class="chip chip_details">Tags</div>
+                        <div class="tag_links">
+                            {#each detailRecord.tags as t}<a href={browseUrl('tags', t)}>{t}</a>{/each}
+                        </div>
+                    </section>
+                {/if}
             </article>
             {#if related.length}
                 <section class="related noprint" aria-labelledby="related_heading">
@@ -728,14 +779,62 @@
         {/if}
     </main>
 {:else}
+<div class="search_bar noprint" role="search">
+        <div class="search_row">
+            <label class="input_block search_input">
+                <span>Search</span>
+                <span class="search_box">
+                    <input type="text" placeholder="Author, title, composer, piece or topic" bind:value={tempFT} on:input={queueSearch} on:keydown={e => {if(e.key == 'Enter') commitSearch()}}/>
+                    {#if tempFT || fullText}
+                        <button type="button" class="search_clear" aria-label="Clear search" on:click={clearSearch}>×</button>
+                    {/if}
+                </span>
+            </label>
+            <label class="input_block">
+                <span>Search type</span>
+                <select bind:value={currentSearch}>
+                    {#each Object.keys(searchTypes) as k}
+                        <option value={k}>{searchTypes[k]}</option>
+                    {/each}
+                </select>
+            </label>
+            {#if currentSearch == 'simple'}
+                <label class="check_block">
+                    <input type="checkbox" bind:checked={exactPhrase} />
+                    Exact phrase
+                </label>
+            {/if}
+            
+            <button type="button" class="search_button" on:click={commitSearch}>Search</button>
+            {#if fullText && searchError}
+                <span class="search_error" role="alert">Advanced search could not parse "{fullText}". Try <code>mahler AND (parody OR irony)</code>.</span>
+            {/if}
+        </div>
+</div>
+        {#if currentSearch == 'advanced'}
+            <details class="search_rules noprint" open={!advancedRulesHidden}><summary>Advanced search rules</summary>
+            <ol>
+                <li>Any search terms not enclosed in quotation marks are assumed to be connected by the Boolean AND.</li>
+                <li>Enclosing a phrase in "quotation marks" will search for that exact phrase (including spaces).</li>
+                <li>Using NOT before a term will exclude results containing that term.</li>
+                <li>Using OR between terms will include results that match either or both those term.</li>
+                <li>You may combine AND, OR and NOT in a search: NOT has the highest priority, then AND, then OR.</li>
+                <li>Parentheses can be used to change this priority: for example, <code>mahler AND parody OR irony</code> is equivalent to <code>(mahler AND parody) OR irony</code>, but in this case you probably want <code>mahler AND (parody OR irony)</code>.</li>
+                <li>Searches ignore case and diacritics.</li>
+                <li>You may use * at the beginning <b>or</b> end of a term to allow partial matches. For example Schub* would match Schubert, Schubertian, Schubertiade, etc.; *iana would match Schumanniana, Beethoveniana, Kreisleriana, etc.</li>
+                <li>Preceding any term (or parenthesis) with 'author', 'works', 'annotation', etc. searches for that element <em>only</em> in the relevant place. So <code>irony works:(Mahler OR Schumann)</code> would search for 
+                    records containing 'irony' which include either Mahler or Schumann in their works list.</li>
+                <li>The syntax <code>record:X</code> selects a specific record by its internal reference number. This is used to make it easy to send links to a specific record.</li>
+            </ol>
+            </details>
+            
+        {/if}
 <details bind:open={filtersOpen} class="filters noprint">
     <summary>
-        <span class="summary_label">
-            <span class="summary_chevron" aria-hidden="true">›</span>
-            Search and filters
-        </span>
+        <span class="summary_chevron" aria-hidden="true">›</span>
+        Filters and sorting
     </summary>
-        <div class="form controls">
+        <div class="controls">
             <label class="input_block">
                 <span>Tag</span>
                 <select bind:value={currentTag}>
@@ -774,51 +873,6 @@
                     {/each}
                 </select>
             </label>
-            {#if fullText || currentTag || currentContributor || nameFilter || currentSearch != 'simple' || !exactPhrase || showDeletedOnly || dateFilterActive}
-                <button type="button" class="clear_button" on:click={clearFilters}>Clear filters</button>
-            {/if}
-        </div>
-        <div class="form search_row">
-            <label class="input_block search_input">
-                <span>Search</span>
-                <span class="search_box">
-                    <input bind:value={tempFT} on:input={queueSearch} on:keydown={e => {if(e.key == 'Enter') commitSearch()}}/>
-                    {#if tempFT || fullText}
-                        <button type="button" class="search_clear" aria-label="Clear search" on:click={clearSearch}>×</button>
-                    {/if}
-                </span>
-            </label>
-            <label class="input_block">
-                <span>Search type</span>
-                <select bind:value={currentSearch}>
-                    {#each Object.keys(searchTypes) as k}
-                        <option value={k}>{searchTypes[k]}</option>
-                    {/each}
-                </select>
-            </label>
-            {#if currentSearch == 'simple'}
-                <label class="check_block">
-                    <input type="checkbox" bind:checked={exactPhrase} />
-                    Exact phrase
-                </label>
-            {/if}
-            
-            <button type="button" on:click={commitSearch}>Search</button>
-            {#if fullText}
-                {#if searchError}
-                    <span class="search_error">Advanced search could not parse "{fullText}". Try <code>mahler AND (parody OR irony)</code>.</span>
-                {:else}
-                    <button type="button" class="chip search action_chip" on:click={e => {exportSearch()}}>
-                        {#if copiedToClipboard == `search ${fullText}`}
-                            Search copied to clipboard
-                        {:else}
-                            Share this search
-                        {/if}
-                    </button>
-                {/if}
-            {/if}
-        </div>
-        <div class="form refine_row">
             {#if dateBounds.min && dateBounds.max}
                 <div class="input_block year_range">
                     <span>Publication year</span>
@@ -840,26 +894,6 @@
                 </label>
             {/if}
         </div>
-        {#if currentSearch == 'advanced'}
-            <details class="bib" open={!advancedRulesHidden}><summary>Advanced search rules (click to show/hide)</summary>
-            <ol>
-                <li>Any search terms not enclosed in quotation marks are assumed to be connected by the Boolean AND.</li>
-                <li>Enclosing a phrase in "quotation marks" will search for that exact phrase (including spaces).</li>
-                <li>Using NOT before a term will exclude results containing that term.</li>
-                <li>Using OR between terms will include results that match either or both those term.</li>
-                <li>You may combine AND, OR and NOT in a search: NOT has the highest priority, then AND, then OR.</li>
-                <li>Parentheses can be used to change this priority: for example, <code>mahler AND parody OR irony</code> is equivalent to <code>(mahler AND parody) OR irony</code>, but in this case you probably want <code>mahler AND (parody OR irony)</code>.</li>
-                <li>Searches ignore case and diacritics.</li>
-                <li>You may use * at the beginning <b>or</b> end of a term to allow partial matches. For example Schub* would match Schubert, Schubertian, Schubertiade, etc.; *iana would match Schumanniana, Beethoveniana, Kreisleriana, etc.</li>
-                <li>Preceding any term (or parenthesis) with 'author', 'works', 'annotation', etc. searches for that element <em>only</em> in the relevant place. So <code>irony works:(Mahler OR Schumann)</code> would search for 
-                    records containing 'irony' which include either Mahler or Schumann in their works list.</li>
-                <li>The syntax <code>record:X</code> selects a specific record by its internal reference number. This is used to make it easy to send links to a specific record.</li>
-            </ol>
-            </details>
-            
-        {/if}
-    
-	    <hr />
 	    <div class="initials_list">
 	        {#if $path == '/admin' && $params.logged_in}
                 <button class="admin_add_entry" type="button" on:click={e => {$params.editRecord = 'new';}}>
@@ -873,7 +907,21 @@
 	        <button type="button" class:selected={nameFilter == i.toLowerCase()} on:click={e => {if(nameFilter != i.toLowerCase()) nameFilter = i.toLowerCase(); else nameFilter = false;}}>{i}</button>
 	        {/each}
 	    </div>
-	</details>
+</details>
+
+    {#if activeFilters.length}
+        <div class="active_filters noprint">
+            {#each activeFilters as f}
+                <button type="button" aria-label={`Remove filter ${f.label}`} on:click={() => clearFilter(f.key)}>{f.label} <span aria-hidden="true">×</span></button>
+            {/each}
+            <button type="button" class="link_button" on:click={clearFilters}>Clear all</button>
+            {#if fullText && !searchError}
+                <button type="button" class="link_button" on:click={exportSearch}>
+                    {copiedToClipboard == `search ${fullText}` ? 'Search link copied' : 'Share this search'}
+                </button>
+            {/if}
+        </div>
+    {/if}
 
 	<div class="list_bar noprint">
 	    <span class="page_summary">{pageSummary}</span>
@@ -909,11 +957,13 @@
 		            <span class="citation_text" bind:this={sourceElements[d.record]}>{#if d.author}<span class="author">{@html highlightMatch(d.author, 'author')}{#if !d.author.endsWith('.')}.{/if} </span>{/if}
 		                {@html highlightMatch(d.citation, 'citation')}
 		            </span>
-	            <span class="record_badges">
-	                {#each possibleAtts as a}
-	                    {#if d[a] && !$params.printing}<span class="chip {a}">{a}</span>{/if}
-	                {/each}
-	            </span>
+	            {#if !$params.printing && possibleAtts.some(a => d[a])}
+	                <span class="record_badges">
+	                    {#each possibleAtts as a}
+	                        {#if d[a]}<span class="chip {a}">{a}</span>{/if}
+	                    {/each}
+	                </span>
+	            {/if}
 	         {#if $path == '/admin' && $params.logged_in}
                 <span class="admin_actions">
                     <button class="admin_action edit" type="button" on:click={e => {$params.editItem(d)}}>
@@ -1203,7 +1253,7 @@
     }
 
     .creator_works {
-        margin: 0.25rem 0 0.3rem 1rem;
+        margin: 0.25rem 0 0.3rem 1.4rem;
     }
 
     .work_item {
@@ -1221,11 +1271,25 @@
         font-weight: 700;
     }
 
+    .detail_actions > a {
+        white-space: nowrap;
+    }
+
     .detail_buttons {
         display: flex;
         flex-wrap: wrap;
         justify-content: flex-end;
         gap: 0.4rem;
+    }
+
+    .detail_buttons button {
+        border-color: #d3b7b3;
+        background: #fffdf8;
+        color: #6c3526;
+    }
+
+    .detail_buttons button:hover {
+        background: #f3e5d2;
     }
 
     .related {
@@ -1284,7 +1348,8 @@
         margin: 0 0 0.8rem;
         color: #2f2a25;
         font-family: Georgia, "Times New Roman", serif;
-        font-size: 1.05rem;
+        font-size: 1.25rem;
+        font-weight: 400;
         line-height: 1.45;
         padding-left: 1.2rem;
         text-indent: -1.2rem;
@@ -1385,46 +1450,94 @@
         padding: 0 0 0.75rem;
     }
 
-    .filters {
-        width: 100%;
-        margin: 0.35rem 0 0.5rem;
-        padding: 0.45rem 0;
-        border: 0;
-        border-bottom: 1px solid #ded2c0;
-        border-radius: 0;
-        background: rgba(247, 242, 232, 0.92);
-        box-shadow: none;
+    .search_bar {
         position: sticky;
         top: 0;
         z-index: 20;
+        padding: 0.7rem 0 0.6rem;
+        border-bottom: 1px solid #e8dccb;
+        background: rgba(250, 247, 240, 0.95);
         backdrop-filter: blur(10px);
         -webkit-backdrop-filter: blur(10px);
     }
 
-    .filters > summary {
+    .filters {
+        width: 100%;
+        padding: 0.6rem 0 0.7rem;
+        border-bottom: 1px solid #ded2c0;
+    }
+
+    .search_rules {
+        margin-top: 0.7rem;
+        border-left: 2px solid #d8c8b2;
+        padding-left: 0.9rem;
+        font-size: 0.9rem;
+    }
+
+    .search_rules > summary {
+        cursor: pointer;
+        color: #6c3526;
+        font-weight: 700;
+    }
+
+    .search_rules ol {
+        margin: 0.4rem 0;
+        padding-left: 1.3rem;
+    }
+
+    .active_filters {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
-        justify-content: space-between;
-        gap: 0.7rem;
+        gap: 0.4rem;
+        padding-top: 0.6rem;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        font-size: 0.8rem;
+    }
+
+    .active_filters button:not(.link_button) {
+        max-width: 100%;
+        overflow-wrap: anywhere;
+        border-color: #d3b7b3;
+        background: #f3e5dc;
+        color: #673329;
+        padding: 0.2rem 0.6rem;
+        text-align: left;
+    }
+
+    .active_filters button:not(.link_button):hover {
+        background: #ead3c6;
+    }
+
+    .tag_links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.2rem 0.9rem;
+    }
+
+    .main_list :global(mark),
+    .record_detail :global(mark) {
+        background: #ffe58a;
+        color: inherit;
+        border-radius: 2px;
+    }
+
+    .filters > summary {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        list-style: none;
         cursor: pointer;
         color: #4b2519;
         font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-        font-size: 0.78rem;
+        font-size: 0.82rem;
         font-weight: 700;
-        margin-bottom: 0.35rem;
-        text-transform: uppercase;
     }
 
     .filters > summary::-webkit-details-marker {
         display: none;
     }
 
-    .summary_label {
-        display: inline-flex;
-        align-items: center;
-        gap: 0.36rem;
-        min-width: max-content;
-    }
 
     .summary_chevron {
         display: inline-grid;
@@ -1491,39 +1604,48 @@
         text-align: left;
     }
 
-    .clear_button {
-        flex: 0 0 auto;
-        background: #fff8ee;
-        color: #6c3526;
-        border-color: #d9c5ad;
-        min-height: 1.95rem;
-        align-self: end;
-        padding: 0.25rem 0.55rem;
-    }
 
-    .clear_button:hover {
-        background: #f3e5d2;
-    }
 
-    .form {
-        width: 100%;
-        margin-bottom: 0.35rem;
-    }
 
     .controls,
-    .search_row,
-    .refine_row {
+    .search_row {
         display: flex;
         flex-wrap: wrap;
-        gap: 0.42rem;
+        gap: 0.6rem;
         align-items: end;
+    }
+
+    .controls {
+        gap: 0.6rem 0.8rem;
+        margin: 0.45rem 0 0.8rem;
+    }
+
+    .search_row .input_block input,
+    .search_row .input_block select,
+    .search_button {
+        min-height: 2.5rem;
+    }
+
+    .search_row .input_block:not(.search_input) {
+        flex: 0 0 auto;
+    }
+
+    .search_row .search_input input {
+        font-size: 1rem;
+    }
+
+    .search_button {
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        font-size: 0.88rem;
+        font-weight: 700;
+        padding: 0 1.1rem;
     }
 
     .check_block {
         display: inline-flex;
         align-items: center;
         gap: 0.35rem;
-        min-height: 1.95rem;
+        min-height: 2.5rem;
         color: #5c5146;
         font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
         font-size: 0.76rem;
@@ -1546,7 +1668,11 @@
     }
 
     .input_block select,
-    .input_block input {
+    .input_block input,
+    .index_tools select,
+    .index_tools input {
+        font-weight: 400;
+        font-size: 0.86rem;
         min-height: 1.95rem;
         padding-top: 0.22rem;
         padding-bottom: 0.22rem;
@@ -1557,7 +1683,14 @@
     }
 
     .year_range {
-        min-width: min(22rem, 100%);
+        display: grid;
+        grid-template-columns: minmax(7rem, 1fr) auto;
+        column-gap: 0.8rem;
+        flex: 1 1 19rem;
+    }
+
+    .year_range > span {
+        grid-column: 1 / -1;
     }
 
     .range_shell {
@@ -1639,7 +1772,7 @@
     }
 
     .year_numbers input {
-        width: 5.2rem;
+        width: 4.6rem;
     }
 
     .year_numbers span {
@@ -1814,6 +1947,58 @@
         list-style: none;
         padding: 0.62rem 0.2rem 0.55rem;
         background-color: transparent;
+    }
+
+    details.bib > summary:hover {
+        background-color: rgba(234, 220, 199, 0.35);
+    }
+
+    details.bib > summary,
+    .preview_record > summary {
+        position: relative;
+        padding-right: 2rem;
+    }
+
+    details.bib > summary::after,
+    .preview_record > summary::after,
+    .creator_name::before {
+        content: "";
+        width: 0.42rem;
+        height: 0.42rem;
+        border-right: 2px solid #a08c78;
+        border-bottom: 2px solid #a08c78;
+        transform: rotate(45deg);
+        transition: transform 160ms ease;
+    }
+
+    details.bib > summary::after,
+    .preview_record > summary::after {
+        position: absolute;
+        right: 0.6rem;
+        top: 1.05rem;
+    }
+
+    details[open].bib > summary::after,
+    .preview_record[open] > summary::after {
+        transform: rotate(225deg);
+    }
+
+    .creator_name::before {
+        display: inline-block;
+        margin: 0 0.7rem 0.12rem 0.15rem;
+        transform: rotate(-45deg);
+    }
+
+    .creator_group[open] .creator_name::before {
+        transform: rotate(45deg);
+    }
+
+    .preview_record > summary {
+        list-style: none;
+    }
+
+    .preview_record > summary::-webkit-details-marker {
+        display: none;
     }
 
     details.bib > summary::-webkit-details-marker {
@@ -2058,8 +2243,11 @@
             font-weight: bold;
         }
 
-        :global(mark),
-        :global(span[style*="background-color"]) {
+        details.bib > summary::after {
+            display: none;
+        }
+
+        :global(mark) {
             background: transparent !important;
         }
     }
@@ -2067,10 +2255,8 @@
     .initials_list {
         display: flex;
         flex-wrap: wrap;
-        justify-content: center;
         align-items: center;
         gap: 0.25rem;
-        padding-top: 0.1rem;
     }
 
     .initials_label {
@@ -2157,20 +2343,50 @@
             min-width: 2.6rem;
         }
 
-        .filters {
-            padding: 0.65rem;
-            max-height: 75vh;
-            overflow-y: auto;
+        .search_row {
+            gap: 0.45rem;
+        }
+
+        .search_row .search_input {
+            flex: 1 1 calc(100% - 6rem);
+        }
+
+        /* Text box and button share the first line; options go below. */
+        .search_input > span:first-child,
+        .search_row .input_block:not(.search_input) > span {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            overflow: hidden;
+            clip-path: inset(50%);
+        }
+
+        .search_button {
+            order: 1;
+        }
+
+        .search_row .input_block:not(.search_input) {
+            order: 2;
+            flex: 1 1 10rem;
+        }
+
+        .search_row .check_block,
+        .search_error {
+            order: 3;
+        }
+
+        .filters > summary {
+            min-height: 2.6rem;
+        }
+
+        .active_filters button {
+            min-height: 2.4rem;
         }
 
         .input_block,
         .input_block.compact {
             flex: 1 1 100%;
             min-width: 0;
-        }
-
-        .clear_button {
-            width: 100%;
         }
 
         .initials_list {
@@ -2183,7 +2399,7 @@
         .initials_label {
             position: sticky;
             left: 0;
-            background: rgba(255, 252, 245, 0.95);
+            background: #f8f4eb;
             padding-right: 0.35rem;
         }
 
@@ -2199,19 +2415,27 @@
             flex: 1 1 auto;
         }
 
-        .filters > summary {
-            align-items: flex-start;
-            flex-direction: column;
-        }
-
         .index_header {
             align-items: stretch;
             flex-direction: column;
+            gap: 0.6rem;
         }
 
-        .index_tools {
-            align-items: stretch;
-            flex-direction: column;
+        .index_search {
+            flex: 1 1 auto;
+        }
+
+        .index_preview_button {
+            min-height: 2.1rem;
+            min-width: 3.4rem;
+        }
+
+        .record_section {
+            margin-left: 0;
+        }
+
+        .record_actions {
+            margin-left: 0;
         }
 
         .index_sort,
@@ -2227,6 +2451,10 @@
             align-items: flex-start;
             flex-direction: column;
             gap: 0.15rem;
+        }
+
+        .creator_group > summary span:last-child {
+            margin-left: 1.4rem;
         }
 
         .creator_works {

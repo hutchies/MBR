@@ -128,6 +128,7 @@
         color: #2d2924;
         font-family: Georgia, "Times New Roman", serif;
         font-size: 1rem;
+        font-weight: 400;
         padding: 0.45rem 0.55rem;
     }
 
