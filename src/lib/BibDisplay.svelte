@@ -366,6 +366,7 @@
         if((mode == 'works' || mode == 'sources') && sort == 'records'){
             return items.sort((a,b) => b.count - a.count || a.label.localeCompare(b.label));
         }
+        if(mode == 'contributors') return sortByFiling(items, item => item.label);
         return items.sort((a,b) => a.label.localeCompare(b.label)); // works and sources: see getGroupedIndexItems
     }
 
@@ -390,11 +391,13 @@
         let items = [...counts.entries()]
             .map(([label, records]) => {
                 let item = {label, count: records.size};
+                if(mode == 'contributors') item.heading = filingHeading(label);
                 if(mode == 'works' || mode == 'sources') item = {...item, ...splitCreatorTitle(label)};
+                if(item.creator) item.heading = filingHeading(item.creator);
                 return item;
             })
             .filter(item => !q || baseForm(item.label).includes(q)
-                || (item.creator && baseForm(filingHeading(item.creator)).includes(q))); // "adams, john" as listed
+                || (item.heading && baseForm(item.heading).includes(q))); // "adams, john" as listed
         return sortIndexItems(items, mode, sort);
     }
 
@@ -719,7 +722,7 @@
                 {#each indexItems as item}
                     <div class="index_item">
                         <a class="index_link" href={browseUrl(indexMode, item.label)}>
-                            <span>{item.label}</span>
+                            <span>{item.heading || item.label}</span>
                         </a>
                         <button class="index_preview_button" type="button" aria-label={`View ${item.count} ${item.count == 1 ? "record" : "records"} for ${item.label}`} on:click={() => openIndexPreview(item)}>
                             <span class="preview_icon">{@html adminIcons.view}</span>
@@ -741,7 +744,7 @@
                 <div class="record_preview" role="dialog" aria-modal="true" aria-labelledby="preview_title">
                     <div class="preview_header">
                         <div>
-                            <h2 id="preview_title">{indexPreview.item.label}</h2>
+                            <h2 id="preview_title">{indexPreview.mode == 'contributors' ? indexPreview.item.heading : indexPreview.item.label}</h2>
                             <p>{indexPreview.records.length} {indexPreview.records.length == 1 ? 'record' : 'records'}</p>
                         </div>
                         <button type="button" class="preview_close" aria-label="Close preview" use:focusOnMount on:click={closePreview}>
